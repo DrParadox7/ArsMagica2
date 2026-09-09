@@ -1,205 +1,186 @@
 package am2;
 
-import am2.blocks.BlocksCommonProxy;
-import am2.items.ItemsCommonProxy;
-import am2.particles.AMParticle;
-import am2.particles.ParticleArcToEntity;
-import am2.particles.ParticleColorShift;
-import am2.particles.ParticleHoldPosition;
-import cpw.mods.fml.relauncher.Side;
-import cpw.mods.fml.relauncher.SideOnly;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+
 import net.minecraft.block.Block;
 import net.minecraft.entity.item.EntityItemFrame;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemBook;
 import net.minecraft.item.ItemStack;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
+import am2.blocks.BlocksCommonProxy;
+import am2.items.ItemsCommonProxy;
+import am2.network.AMNetHandler;
 
-public class ItemFrameWatcher{
+public class ItemFrameWatcher {
 
-	private final HashMap<EntityItemFrameComparator, Integer> watchedFrames;
-	private final ArrayList<EntityItemFrameComparator> queuedAddFrames;
-	private final ArrayList<EntityItemFrameComparator> queuedRemoveFrames;
+    public static ItemFrameWatcher INSTANCE = new ItemFrameWatcher();
 
-	private static final int processTime = 800;
+    private final HashMap<EntityItemFrameComparator, Integer> watchedFrames;
+    private final ArrayList<EntityItemFrameComparator> queuedAddFrames;
+    private final ArrayList<EntityItemFrameComparator> queuedRemoveFrames;
 
-	public ItemFrameWatcher(){
-		watchedFrames = new HashMap<EntityItemFrameComparator, Integer>();
-		queuedAddFrames = new ArrayList<EntityItemFrameComparator>();
-		queuedRemoveFrames = new ArrayList<EntityItemFrameComparator>();
-	}
+    private static final int processTime = 800;
 
-	public void checkWatchedFrames(){
-		ArrayList<EntityItemFrameComparator> toRemove = new ArrayList<EntityItemFrameComparator>();
+    public ItemFrameWatcher() {
+        watchedFrames = new HashMap<>();
+        queuedAddFrames = new ArrayList<>();
+        queuedRemoveFrames = new ArrayList<>();
+    }
 
-		updateQueuedChanges();
+    public void checkWatchedFrames() {
+        ArrayList<EntityItemFrameComparator> toRemove = new ArrayList<EntityItemFrameComparator>();
 
-		for (EntityItemFrameComparator frameComp : watchedFrames.keySet()){
+        updateQueuedChanges();
 
-			Integer time = watchedFrames.get(frameComp);
-			if (time == null) time = 0;
+        for (EntityItemFrameComparator frameComp : watchedFrames.keySet()) {
 
-			if (frameComp == null || frameComp.frame == null || frameComp.frame.worldObj == null)
-				continue;
+            Integer time = watchedFrames.get(frameComp);
+            if (time == null) time = 0;
 
-			if (!frameComp.frame.worldObj.isRemote || time >= processTime)
-				toRemove.add(frameComp);
+            if (frameComp == null || frameComp.frame == null || frameComp.frame.worldObj == null) continue;
 
-			if (frameIsValid(frameComp.frame)){
-				if (!checkFrameRadius(frameComp)){
-					toRemove.remove(frameComp);
-				}
-			}else{
-				time++;
-				watchedFrames.put(frameComp, time);
-			}
-		}
+            if (time >= processTime) toRemove.add(frameComp);
 
-		for (EntityItemFrameComparator frame : toRemove){
-			stopWatchingFrame(frame.frame);
-		}
-	}
+            if (frameIsValid(frameComp.frame)) {
+                if (!checkFrameRadius(frameComp)) {
+                    toRemove.remove(frameComp);
+                }
+            } else {
+                time++;
+                watchedFrames.put(frameComp, time);
+            }
+        }
 
-	private boolean checkFrameRadius(EntityItemFrameComparator frameComp){
+        for (EntityItemFrameComparator frame : toRemove) {
+            stopWatchingFrame(frame.frame);
+        }
+    }
 
-		int radius = 2;
+    private boolean checkFrameRadius(EntityItemFrameComparator frameComp) {
 
-		boolean shouldRemove = true;
+        int radius = 2;
 
-		EntityItemFrame frame = frameComp.frame;
+        boolean shouldRemove = true;
 
-		List<Block> targetBlock = new ArrayList<>();
+        EntityItemFrame frame = frameComp.frame;
 
-		if (AMCore.config.isAlternativeStart()){
-			targetBlock.add(BlocksCommonProxy.witchwoodLeaves);
-			targetBlock.add(BlocksCommonProxy.witchwoodLog);
-		} else {
-			targetBlock.add(BlocksCommonProxy.liquidEssence);
-		}
+        List<Block> targetBlock = new ArrayList<>();
 
-		for (int i = -radius; i <= radius; ++i){
-			for (int j = -radius; j <= radius; ++j){
-				for (int k = -radius; k <= radius; ++k){
+        if (AMCore.config.isAlternativeStart()) {
+            targetBlock.add(BlocksCommonProxy.witchwoodLeaves);
+            targetBlock.add(BlocksCommonProxy.witchwoodLog);
+        } else {
+            targetBlock.add(BlocksCommonProxy.liquidEssence);
+        }
 
-					if (targetBlock.contains(frame.worldObj.getBlock((int)frame.posX + i, (int)frame.posY + j, (int)frame.posZ + k))){
+        for (int i = -radius; i <= radius; ++i) {
+            for (int j = -radius; j <= radius; ++j) {
+                for (int k = -radius; k <= radius; ++k) {
 
-						Integer time = watchedFrames.get(frameComp);
-						if (time == null){
-							time = 0;
-						}
-						time++;
+                    if (targetBlock.contains(
+                        frame.worldObj.getBlock((int) frame.posX + i, (int) frame.posY + j, (int) frame.posZ + k))) {
 
-						watchedFrames.put(frameComp, time);
+                        Integer time = watchedFrames.get(frameComp);
+                        if (time == null) {
+                            time = 0;
+                        }
+                        time++;
 
-						if (time >= processTime){
-							if (!frame.worldObj.isRemote){
-								frame.setDisplayedItem(new ItemStack(ItemsCommonProxy.arcaneCompendium));
-								return true;
-							}
-						}else{
-							shouldRemove = false;
-							if (frame.worldObj.isRemote){
-								spawnCompendiumProgressParticles(frame, (int)frame.posX + i, (int)frame.posY + j, (int)frame.posZ + k);
-							}
-						}
-					}
+                        watchedFrames.put(frameComp, time);
 
-				}
-			}
-		}
+                        if (time >= processTime) {
+                            frame.setDisplayedItem(new ItemStack(ItemsCommonProxy.arcaneCompendium));
+                            return true;
+                        } else {
+                            shouldRemove = false;
+                            AMNetHandler.INSTANCE.sendCompendiumProgressParticlesToClients(
+                                (int) frame.posX + i,
+                                (int) frame.posY + j,
+                                (int) frame.posZ + k,
+                                frame);
+                        }
+                    }
+                }
+            }
+        }
 
-		return shouldRemove;
-	}
+        return shouldRemove;
+    }
 
-	private boolean frameIsValid(EntityItemFrame frame){
-		return frame != null && !frame.isDead && frame.getDisplayedItem() != null && frame.getDisplayedItem().getItem() instanceof ItemBook;
-	}
+    private boolean frameIsValid(EntityItemFrame frame) {
+        return frame != null && !frame.isDead
+            && frame.getDisplayedItem() != null
+            && frame.getDisplayedItem()
+                .getItem() instanceof ItemBook;
+    }
 
-	private void updateQueuedChanges(){
+    private void updateQueuedChanges() {
 
-		//safe copy to avoid CME
-		EntityItemFrameComparator[] toAdd = queuedAddFrames.toArray(new EntityItemFrameComparator[queuedAddFrames.size()]);
-		queuedAddFrames.clear();
+        // safe copy to avoid CME
+        EntityItemFrameComparator[] toAdd = queuedAddFrames.toArray(new EntityItemFrameComparator[0]);
+        queuedAddFrames.clear();
 
-		for (EntityItemFrameComparator comp : toAdd){
-			if (comp.frame != null && (comp.frame.getDisplayedItem() == null || comp.frame.getDisplayedItem().getItem() != ItemsCommonProxy.arcaneCompendium))
-				watchedFrames.put(comp, 0);
-		}
+        for (EntityItemFrameComparator comp : toAdd) {
+            if (comp.frame != null && (comp.frame.getDisplayedItem() == null || comp.frame.getDisplayedItem()
+                .getItem() != ItemsCommonProxy.arcaneCompendium)) watchedFrames.put(comp, 0);
+        }
 
-		//safe copy to avoid CME, again with queued removes
-		EntityItemFrameComparator[] toRemove = queuedRemoveFrames.toArray(new EntityItemFrameComparator[queuedRemoveFrames.size()]);
-		queuedRemoveFrames.clear();
+        // safe copy to avoid CME, again with queued removes
+        EntityItemFrameComparator[] toRemove = queuedRemoveFrames.toArray(new EntityItemFrameComparator[0]);
+        queuedRemoveFrames.clear();
 
-		for (EntityItemFrameComparator comp : toRemove){
-			Integer time = watchedFrames.get(comp);
-			if (time != null && time >= processTime &&
-					comp.frame != null && !comp.frame.isDead && comp.frame.worldObj.isRemote &&
-					(comp.frame.getDisplayedItem() != null &&
-							(comp.frame.getDisplayedItem().getItem() == Items.book || comp.frame.getDisplayedItem().getItem() == ItemsCommonProxy.arcaneCompendium))){
-				spawnCompendiumCompleteParticles(comp.frame);
-			}
-			watchedFrames.remove(comp);
-		}
-	}
+        for (EntityItemFrameComparator comp : toRemove) {
+            Integer time = watchedFrames.get(comp);
+            if (time != null && time >= processTime
+                && comp.frame != null
+                && !comp.frame.isDead
+                && (comp.frame.getDisplayedItem() != null && (comp.frame.getDisplayedItem()
+                    .getItem() == Items.book
+                    || comp.frame.getDisplayedItem()
+                        .getItem() == ItemsCommonProxy.arcaneCompendium))) {
+                AMNetHandler.INSTANCE.sendCompendiumCompleteParticlesToClients(comp.frame);
+            }
+            watchedFrames.remove(comp);
+        }
+    }
 
-	public void startWatchingFrame(EntityItemFrame frame){
-		queuedAddFrames.add(new EntityItemFrameComparator(frame));
-	}
+    public void startWatchingFrame(EntityItemFrame frame) {
+        queuedAddFrames.add(new EntityItemFrameComparator(frame));
+    }
 
-	public void stopWatchingFrame(EntityItemFrame frame){
-		queuedRemoveFrames.add(new EntityItemFrameComparator(frame));
-	}
+    public void stopWatchingFrame(EntityItemFrame frame) {
+        queuedRemoveFrames.add(new EntityItemFrameComparator(frame));
+    }
 
-	@SideOnly(Side.CLIENT)
-	public void spawnCompendiumProgressParticles(EntityItemFrame frame, int x, int y, int z){
-		AMParticle particle = (AMParticle)AMCore.proxy.particleManager.spawn(frame.worldObj, "symbols", x + 0.5, y + 0.5, z + 0.5);
-		if (particle != null){
-			particle.setIgnoreMaxAge(true);
-			//particle.AddParticleController(new ParticleApproachEntity(particle, frame, 0.02f, 0.04f, 1, false).setKillParticleOnFinish(true));
-			particle.AddParticleController(new ParticleArcToEntity(particle, 1, frame, false).SetSpeed(0.02f).setKillParticleOnFinish(true));
-			particle.setRandomScale(0.05f, 0.12f);
-		}
-	}
+    private static class EntityItemFrameComparator {
 
-	@SideOnly(Side.CLIENT)
-	public void spawnCompendiumCompleteParticles(EntityItemFrame frame){
-		AMParticle particle = (AMParticle)AMCore.proxy.particleManager.spawn(frame.worldObj, "radiant", frame.posX, frame.posY, frame.posZ);
-		if (particle != null){
-			particle.setIgnoreMaxAge(false);
-			particle.setMaxAge(40);
-			particle.setParticleScale(0.3f);
-			//particle.AddParticleController(new ParticleApproachEntity(particle, frame, 0.02f, 0.04f, 1, false).setKillParticleOnFinish(true));
-			particle.AddParticleController(new ParticleHoldPosition(particle, 40, 1, false));
-			particle.AddParticleController(new ParticleColorShift(particle, 1, false).SetShiftSpeed(0.2f));
-		}
-	}
+        private final EntityItemFrame frame;
 
-	private class EntityItemFrameComparator{
-		private final EntityItemFrame frame;
+        public EntityItemFrameComparator(EntityItemFrame frame) {
+            this.frame = frame;
+        }
 
-		public EntityItemFrameComparator(EntityItemFrame frame){
-			this.frame = frame;
-		}
+        @Override
+        public boolean equals(Object obj) {
+            if (frame == null) return false;
+            if (obj instanceof EntityItemFrame) {
+                return ((EntityItemFrame) obj).getEntityId() == frame.getEntityId()
+                    && ((EntityItemFrame) obj).worldObj.isRemote == frame.worldObj.isRemote;
+            }
+            if (obj instanceof EntityItemFrameComparator) {
+                return ((EntityItemFrameComparator) obj).frame.getEntityId() == frame.getEntityId()
+                    && ((EntityItemFrameComparator) obj).frame.worldObj.isRemote == frame.worldObj.isRemote;
+            }
+            return false;
+        }
 
-		@Override
-		public boolean equals(Object obj){
-			if (frame == null) return false;
-			if (obj instanceof EntityItemFrame){
-				return ((EntityItemFrame)obj).getEntityId() == frame.getEntityId() && ((EntityItemFrame)obj).worldObj.isRemote == frame.worldObj.isRemote;
-			}
-			if (obj instanceof EntityItemFrameComparator){
-				return ((EntityItemFrameComparator)obj).frame.getEntityId() == frame.getEntityId() && ((EntityItemFrameComparator)obj).frame.worldObj.isRemote == frame.worldObj.isRemote;
-			}
-			return false;
-		}
-
-		@Override
-		public int hashCode(){
-			if (frame == null || frame.worldObj == null) return 0;
-			return frame.getEntityId() + (frame.worldObj.isRemote ? 1 : 2);
-		}
-	}
+        @Override
+        public int hashCode() {
+            if (frame == null || frame.worldObj == null) return 0;
+            return frame.getEntityId() + (frame.worldObj.isRemote ? 1 : 2);
+        }
+    }
 }
